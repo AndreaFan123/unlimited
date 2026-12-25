@@ -1,0 +1,117 @@
+---
+title: "Building a Data Warehouse with SQL Server (Part 1) | Why Do We Need One If We Have CRM and ERP?"
+description: "How can a sales report get the total right but rank the wrong country first? Follow one order to learn how a data warehouse works, what ETL and ELT mean, and why we use three layers."
+date: 2026-12-25
+tags: ["SQL Server", "Data Warehouse", "ETL", "ELT"]
+published: true
+language: "en"
+---
+
+Imagine you work for an online store. You need a sales report for a meeting, so you group last month’s orders by the country where each customer lives. You add up the sales for each country and sort the results from highest to lowest. Here’s Report 1.
+
+| Country | Sales (USD) |
+| ------- | ----------: |
+| TW      |       1,200 |
+| US      |         800 |
+| USA     |         600 |
+
+At first glance, Taiwan comes in first. But take a closer look at the Country column. The United States appears twice.
+
+Think back to the question we wanted to answer. We’re comparing how much customers spent in each country. Since US and USA both mean the United States, shouldn’t we count them together?
+
+Add the two amounts and you get $800 + $600 = $1,400. That puts the United States ahead of Taiwan.
+
+The total is $2,600 either way. You get the same number whether you add $1,200 + $800 + $600 or $1,200 + $1,400. Yet the two reports give different answers to our question.
+
+---
+
+## Can we just change the SQL query?
+
+If you’ve used `GROUP BY` in SQL, you may already have a fix in mind. Use `CASE` to change USA to US, then group the orders by the updated country code. The report is ready. Now someone from Marketing asks, “We want to try a campaign next month to bring customers back. Can you tell us how many customers placed an order last month in the US and in Taiwan?”
+
+The $1,400 total tells us how much US customers spent. To find out how many people placed orders, we need to go back to the order details. We’ll need to match each order to a customer, find out where they live, and count each customer once per country.
+
+We already did some of that work for the sales report. How much time would we spend doing it again if two more teams asked for similar reports? Could we keep the data we’ve already put together in one place and use it again?
+
+Let’s look at the $600 order. In this example, the company keeps orders and customer details in its customer relationship management (CRM) system. Its enterprise resource planning (ERP) system records where customers live. To find the country for this order, we need three tables.
+
+| Where to look | What we find |
+| --- | --- |
+| CRM orders | Order B17 is for $600. The customer ID is 42. |
+| CRM customers | Customer ID 42 matches customer code C042. |
+| ERP customer locations | The country code for C042 is USA. |
+
+What if this customer lives in the US but sends a gift to Taiwan? Which country should get the $600 sale? Let’s ask the people who will use the report.
+
+The sales team wants to know where its customers live, so it counts the sale toward the US total. The shipping team wants to know how many packages to expect in each country. For them, that order means one more package going to Taiwan.
+
+The question each team wants to answer determines what “country” means in its report. One team uses the customer’s home country. The other uses the country the package goes to. That’s what we mean by a **business definition**.
+
+Once we agree to use the customer’s home country for the sales report, we still have two codes for the United States. Using one code, US, for both US and USA is an example of **data standardization**.
+
+Now we can get back to Marketing’s question. How many customers placed orders in the US and Taiwan last month? Let’s say both teams use the country where each customer lived when they placed the order. Here’s what we get when we match last month’s orders to the customer records.
+
+| Order ID | Customer ID | Original code | Standard code | Sales (USD) |
+| -------- | ----------- | ------------- | ------------- | ----------: |
+| B14      | 40          | TW            | TW            |       1,200 |
+| B15      | 41          | US            | US            |         500 |
+| B16      | 41          | US            | US            |         300 |
+| B17      | 42          | USA           | US            |         600 |
+
+The $800 in the US row of Report 1 came from two orders by customer 41. We include both $500 and $300 when we add up sales, but we count customer 41 only once. With customer 42’s order, that gives us 3 orders from 2 customers in the US, for a total of $1,400. In Taiwan, 1 customer spent $1,200.
+
+Sales and Marketing asked different questions. Both teams needed us to get data from the CRM and ERP systems, match orders to customers, and use the same country codes.
+
+That’s one reason to build a data warehouse. It brings data from different systems together in one place. Once we’ve cleaned up the data and matched the records, several teams can use it to answer their own questions.
+
+Here’s another question worth asking. If the data in the original system changes, could that change the results of an earlier report?
+
+Take order B17. Suppose the customer moves to Canada next month and the ERP system keeps only their latest address. If we run the same report again at the end of the year, that $600 could end up in Canada’s total. To count the sale toward the US total, we need to keep a record of where the customer lived when they placed the order. That’s why we keep historical data.
+
+---
+
+## ETL or ELT?
+
+First, we get the data from the CRM and ERP systems (Extract). Next, we use a separate program to match orders to customers and change USA to US (Transform). Finally, we write the results to the data warehouse (Load). That order gives us **ETL**. If we load the data into the warehouse first and then use SQL to transform it there, the order becomes **ELT**.
+
+As you learn about data warehouse design, you may come across names like Inmon, Kimball, and Data Vault. In this series, we’ll use the medallion architecture to organize our data into layers.
+
+
+### What does each layer do?
+
+The medallion architecture groups data into three layers based on how much work we’ve done on it. The layers are Bronze, Silver, and Gold. In SQL Server, we’ll use a separate schema for each layer. A schema lets us group related tables together.
+
+Let’s follow order B17:
+- Bronze: keeps the value we got from the ERP system. The country code for customer C042 is USA.
+- Silver: we match orders to customers and change USA to US.
+- Gold: we add up sales by month and country. Customer 41 spent $800 and customer 42 spent $600, bringing US sales to $1,400 for the month.
+
+<Image
+  src="/static/medallion-data-flow-en.png"
+  alt="CRM orders and customer details join ERP location data in Bronze. Silver changes USA to US. Gold totals last month’s sales by country. US customers spent $1,400 and customers in Taiwan spent $1,200."
+  width={2560}
+  height={784}
+/>
+
+---
+## How Bronze helps us trace a reporting error
+
+Suppose you’re reviewing last month’s sales report and see separate rows for US and USA again, just like in Report 1. You can follow the arrows in the diagram backward to find out where things went wrong.
+
+1. Check the monthly totals in Gold: if you see rows for both US and USA here, the amounts were already separate before they appeared in the report.
+2. Check the order details in Silver: you find the $600 order, B17. The country code for customer C042 is still USA.
+3. Check the original data in Bronze: look up C042 in the ERP location data from the same batch used for the report. The original code was USA, too.
+
+Now we know the code stayed the same when the data moved from Bronze to Silver. We can check the rule that changes USA to US and look at the logs for that run to find out why the rule missed this order.
+
+### Why do we need a data warehouse if we already have CRM and ERP?
+
+Once we bring CRM orders and ERP customer locations together in a data warehouse, we can use the same order details to add up sales and count customers. When another team has a new question, we can reuse the work we’ve already done. And if a number looks wrong, we can go back to Bronze and check what we received from the original system.
+
+---
+
+## References
+
+1. [AWS — What is a Data Warehouse?](https://aws.amazon.com/what-is/data-warehouse/)
+2. [AWS — What’s the Difference Between ETL and ELT?](https://aws.amazon.com/compare/the-difference-between-etl-and-elt/)
+3. [Microsoft Learn — What is the medallion lakehouse architecture?](https://learn.microsoft.com/en-us/azure/databricks/lakehouse/medallion)

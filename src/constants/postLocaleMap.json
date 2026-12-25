@@ -134,5 +134,9 @@
   "relational-db-design-4": {
     "zh_tw": "relational-db-design-4-zh_tw",
     "en": "relational-db-design-4"
+  },
+  "sql-data-warehouse-1": {
+    "zh_tw": "sql-data-warehouse-1-zh_tw",
+    "en": "sql-data-warehouse-1"
   }
 }
